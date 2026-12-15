@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Voxel Village Co-op</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #87ceeb; font-family: system-ui, -apple-system, sans-serif; }
+  #gameCanvas { display: block; width: 100%; height: 100%; }
+  #crosshair { position: fixed; top: 50%; left: 50%; width: 16px; height: 16px; transform: translate(-50%, -50%); pointer-events: none; z-index: 10; }
+  #crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,0.85); box-shadow: 0 0 2px #000; }
+  #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+  #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+  #topHud {
+    position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    pointer-events: none; z-index: 30; color: #fff; text-shadow: 1px 1px 2px #000; font-size: 13px;
+  }
+  .hud-pill {
+    background: rgba(0,0,0,0.55); padding: 6px 10px; border-radius: 9px;
+    backdrop-filter: blur(4px); pointer-events: auto; border: 1px solid rgba(255,255,255,0.25);
+  }
+  #coopBtn {
+    background: rgba(35, 130, 220, 0.9); color: #fff; font-weight: 700; cursor: pointer;
+    touch-action: manipulation; z-index: 35;
+  }
+  #coopBtn:active { transform: scale(0.95); }
+
+  #joystickZone { position: fixed; bottom: max(22px, env(safe-area-inset-bottom)); left: 18px; width: 112px; height: 112px; z-index: 20; }
+  #joystickBase { width: 100%; height: 100%; border-radius: 50%; background: rgba(255,255,255,0.18); border: 2px solid rgba(255,255,255,0.35); position: relative; }
+  #joystickKnob { width: 42%; height: 42%; border-radius: 50%; background: rgba(255,255,255,0.75); position: absolute; top: 29%; left: 29%; }
+
+  .side-left { position: fixed; left: 12px; top: 42%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
+  .side-right { position: fixed; right: 12px; top: 42%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
+  .bottom-right { position: fixed; right: 16px; bottom: max(22px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; align-items: flex-end; z-index: 20; }
+
+  button.btn {
+    background: rgba(25,25,25,0.72); color: #fff; border: 2px solid rgba(255,255,255,0.35);
+    border-radius: 11px; padding: 10px 14px; font-size: 13px; font-weight: 700; min-width: 82px;
+    cursor: pointer; touch-action: manipulation;
+  }
+  button.btn:active { transform: scale(0.94); }
+  button.pet-btn { background: rgba(215,75,115,0.88); border-color: rgba(255,220,230,0.75); font-size: 15px; padding: 13px 16px; }
+  button.pet-btn.active { background: rgba(245,45,100,0.98); border-color: #fff; }
+
+  #coopModal {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: none;
+    align-items: center; justify-content: center; z-index: 100; padding: 16px; touch-action: auto;
+  }
+  #coopModal.open { display: flex; }
+  #coopBox {
+    background: #22262e; border: 2px solid #556; border-radius: 14px; padding: 18px;
+    width: 100%; max-width: 360px; color: #fff; touch-action: auto;
+  }
+  #coopBox * { touch-action: auto; user-select: text; -webkit-user-select: text; }
+  .coop-row { display: flex; gap: 8px; margin-top: 10px; }
+  .coop-input {
+    flex: 1; background: #14171c; border: 1px solid #556; border-radius: 8px;
+    color: #fff; padding: 9px 10px; font-size: 14px; outline: none;
+  }
+  .coop-action {
+    background: #2d8cf0; color: #fff; border: none; border-radius: 8px;
+    padding: 9px 14px; font-weight: 700; cursor: pointer;
+  }
+  .coop-action:disabled { opacity: 0.5; cursor: not-allowed; }
+  #coopStatus { margin-top: 10px; font-size: 12px; color: #9ecbff; min-height: 16px; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="crosshair"></div>
+
+<div id="topHud">
+  <div class="hud-pill" id="timeHud">12:00</div>
+  <div class="hud-pill" id="statusHud">Aim at mob or block</div>
+  <button class="hud-pill" id="coopBtn" type="button">Co-op (1)</button>
+</div>
+
+<div class="side-left">
+  <button class="btn" id="breakBtn" type="button">Break</button>
+  <button class="btn" id="placeBtn" type="button">Place</button>
+</div>
+<div class="side-right">
+  <button class="btn" id="interactBtn" type="button">Interact</button>
+</div>
+<div class="bottom-right">
+  <button class="btn pet-btn" id="petBtn" type="button">"pet"</button>
+  <button class="btn" id="jumpBtn" type="button">Jump</button>
+</div>
+<div id="joystickZone"><div id="joystickBase"><div id="joystickKnob"></div></div></div>
+
+<div id="coopModal">
+  <div id="coopBox">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:16px;">Village Co-op (WebRTC)</strong>
+      <button id="closeCoopBtn" type="button" style="background:#444;color:#fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;">X</button>
+    </div>
+    <div style="margin-top:12px;font-size:12px;color:#bbb;">Your Room ID (share with friend):</div>
+    <div class="coop-row">
+      <input class="coop-input" id="myPeerIdInput" readonly value="Connecting..." />
+      <button class="coop-action" id="copyIdBtn" type="button">Copy</button>
+    </div>
+    <div style="margin-top:14px;font-size:12px;color:#bbb;">Join Friend's Room ID:</div>
+    <div class="coop-row">
+      <input class="coop-input" id="joinPeerIdInput" placeholder="Paste friend's ID..." />
+      <button class="coop-action" id="joinBtn" type="button">Join</button>
+    </div>
+    <div id="coopStatus">Initializing network...</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+
+// Co-op Modal Bindings (Immediate)
+const coopBtn = document.getElementById('coopBtn');
+const coopModal = document.getElementById('coopModal');
+const closeCoopBtn = document.getElementById('closeCoopBtn');
+const myPeerIdInput = document.getElementById('myPeerIdInput');
+const copyIdBtn = document.getElementById('copyIdBtn');
+const joinPeerIdInput = document.getElementById('joinPeerIdInput');
+const joinBtn = document.getElementById('joinBtn');
+const coopStatus = document.getElementById('coopStatus');
+
+function toggleCoopModal(show) {
+  coopModal.classList.toggle('open', show);
+}
+coopBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleCoopModal(true); });
+coopBtn.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); toggleCoopModal(true); });
+closeCoopBtn.addEventListener('click', () => toggleCoopModal(false));
+coopModal.addEventListener('click', (e) => { if (e.target === coopModal) toggleCoopModal(false); });
+
+copyIdBtn.addEventListener('click', () => {
+  if (!myPeerIdInput.value || myPeerIdInput.value === 'Connecting...') return;
+  navigator.clipboard?.writeText(myPeerIdInput.value);
+  coopStatus.textContent = 'Room ID copied!';
+});
+
+// Three.js Setup
+const canvas = document.getElementById('gameCanvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.FogExp2(0x87ceeb, 0.013);
+
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 160);
+const playerRig = new THREE.Group();
+playerRig.position.set(0, 4, 10);
+scene.add(playerRig);
+playerRig.add(camera);
+
+const hemiLight = new THREE.HemisphereLight(0xddeeff, 0x445533, 0.78);
+scene.add(hemiLight);
+const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.3);
+sunLight.position.set(22, 36, 15);
+scene.add(sunLight);
+
+// Textures & World
+function makeTex(hex, noise, pat = 'noise') {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const ctx = c.getContext('2d');
+  const col = new THREE.Color(hex);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      let d = (Math.random() - 0.5) * noise;
+      if (pat === 'brick' && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) d = -50;
+      if (pat === 'plank' && y % 4 === 0) d = -32;
+      ctx.fillStyle = `rgb(${Math.max(0,Math.min(255,col.r*255+d))},${Math.max(0,Math.min(255,col.g*255+d))},${Math.max(0,Math.min(255,col.b*255+d))})`;
+      ctx.fillRect(x * 2, y * 2, 2, 2);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  return t;
+}
+
+const worldBlocks = new Map();
+const blockMeshes = [];
+const torchLights = [];
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const doorGeo = new THREE.BoxGeometry(0.95, 0.98, 0.22);
+const torchGeo = new THREE.BoxGeometry(0.16, 0.65, 0.16);
+const mats = {
+  grass: new THREE.MeshStandardMaterial({ map: makeTex(0x4ea832, 30) }),
+  dirt:  new THREE.MeshStandardMaterial({ map: makeTex(0x7a5230, 26) }),
+  path:  new THREE.MeshStandardMaterial({ map: makeTex(0xc2a86b, 22) }),
+  stone: new THREE.MeshStandardMaterial({ map: makeTex(0x808487, 28) }),
+  brick: new THREE.MeshStandardMaterial({ map: makeTex(0xa84332, 22, 'brick') }),
+  wood:  new THREE.MeshStandardMaterial({ map: makeTex(0x6b4423, 22, 'plank') }),
+  glass: new THREE.MeshStandardMaterial({ color: 0xbde8ff, transparent: true, opacity: 0.48 }),
+  door:  new THREE.MeshStandardMaterial({ map: makeTex(0x8c5828, 20, 'plank') }),
+  water: new THREE.MeshStandardMaterial({ color: 0x2b7de9, transparent: true, opacity: 0.7 }),
+  torch: new THREE.MeshStandardMaterial({ color: 0xffaa22, emissive: 0xff7700, emissiveIntensity: 0.9 })
+};
+
+const RADIUS = 22;
+function terrainH(x, z) {
+  if (Math.abs(x) <= 2 || Math.abs(z) <= 2) return 0;
+  if (Math.abs(x) <= 16 && Math.abs(z) <= 16) return 0;
+  return Math.max(0, Math.round(Math.sin(x * 0.22) * 1.2 + Math.cos(z * 0.22) * 1.2));
+}
+
+function addBlock(x, y, z, type, broadcast = false) {
+  const key = `${x},${y},${z}`;
+  if (worldBlocks.has(key)) removeBlock(x, y, z, false);
+  const geo = type === 'door' ? doorGeo : (type === 'torch' ? torchGeo : boxGeo);
+  const mesh = new THREE.Mesh(geo, mats[type] || mats.brick);
+  mesh.position.set(x, type === 'torch' ? y - 0.15 : y, z);
+  mesh.userData = { isBlock: true, x, y, z, type, open: false };
+  if (type === 'torch') {
+    const light = new THREE.PointLight(0xff9933, 2.4, 10);
+    light.position.set(x, y + 0.25, z);
+    scene.add(light);
+    torchLights.push(light);
+    mesh.userData.light = light;
+  }
+  scene.add(mesh);
+  blockMeshes.push(mesh);
+  worldBlocks.set(key, mesh);
+  if (broadcast) sendNet({ t: 'addB', x, y, z, b: type });
+}
+
+function removeBlock(x, y, z, broadcast = false) {
+  const key = `${x},${y},${z}`;
+  const m = worldBlocks.get(key);
+  if (!m) return;
+  if (m.userData.light) { scene.remove(m.userData.light); torchLights.splice(torchLights.indexOf(m.userData.light), 1); }
+  scene.remove(m);
+  blockMeshes.splice(blockMeshes.indexOf(m), 1);
+  worldBlocks.delete(key);
+  if (broadcast) sendNet({ t: 'remB', x, y, z });
+}
+
+// Build Village Terrain & Roads
+for (let x = -RADIUS; x <= RADIUS; x++) {
+  for (let z = -RADIUS; z <= RADIUS; z++) {
+    const h = terrainH(x, z);
+    const isRoad = (Math.abs(x) <= 1 && Math.abs(z) <= 16) || (Math.abs(z) <= 1 && Math.abs(x) <= 16);
+    for (let y = -1; y <= h; y++) {
+      addBlock(x, y, z, y === h ? (isRoad ? 'path' : 'grass') : 'dirt');
+    }
+  }
+}
+
+// Central Well & Street Lanterns
+for (let dx = -1; dx <= 1; dx++) {
+  for (let dz = -1; dz <= 1; dz++) {
+    if (dx === 0 && dz === 0) addBlock(0, 0, 0, 'water');
+    else addBlock(dx, 1, dz, 'stone');
+  }
+}
+[[-2,-2],[2,-2],[-2,2],[2,2]].forEach(([px, pz]) => {
+  addBlock(px, 1, pz, 'wood'); addBlock(px, 2, pz, 'wood'); addBlock(px, 3, pz, 'wood');
+});
+for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) addBlock(dx, 4, dz, 'wood');
+
+[[-2,-8],[2,-8],[-2,8],[2,8],[-8,-2],[8,-2],[-8,2],[8,2]].forEach(([lx, lz]) => {
+  addBlock(lx, 1, lz, 'wood'); addBlock(lx, 2, lz, 'wood'); addBlock(lx, 3, lz, 'torch');
+});
+
+// 6 Village Houses
+function buildHouse(cx, cz, wallType, doorSide) {
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      addBlock(cx + dx, 0, cz + dz, 'wood');
+      for (let dy = 1; dy <= 3; dy++) {
+        if (Math.abs(dx) === 2 || Math.abs(dz) === 2) {
+          const isDoor = (doorSide === 'S' && dz === 2 && dx === 0 && dy <= 2) ||
+                         (doorSide === 'N' && dz === -2 && dx === 0 && dy <= 2) ||
+                         (doorSide === 'E' && dx === 2 && dz === 0 && dy <= 2) ||
+                         (doorSide === 'W' && dx === -2 && dz === 0 && dy <= 2);
+          if (isDoor) addBlock(cx + dx, dy, cz + dz, 'door');
+          else if (dy === 2 && (dx === 0 || dz === 0)) addBlock(cx + dx, dy, cz + dz, 'glass');
+          else addBlock(cx + dx, dy, cz + dz, wallType);
+        }
+      }
+      addBlock(cx + dx, 4, cz + dz, 'wood');
+    }
+  }
+  addBlock(cx, 2, cz, 'torch');
+}
+buildHouse(-6, -6, 'brick', 'S');
+buildHouse(6, -6, 'wood', 'S');
+buildHouse(-6, 6, 'stone', 'N');
+buildHouse(6, 6, 'brick', 'N');
+buildHouse(-12, -5, 'wood', 'E');
+buildHouse(12, 5, 'stone', 'W');
+
+// First-Person Arms
+const armsGroup = new THREE.Group();
+camera.add(armsGroup);
+const skinMat = new THREE.MeshStandardMaterial({ color: 0xd99b72 });
+
+function makeArm(x, y, z, len, w) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y, z);
+  const geo = new THREE.BoxGeometry(w, w, len);
+  geo.translate(0, 0, -len / 2);
+  const mesh = new THREE.Mesh(geo, skinMat);
+  mesh.frustumCulled = false;
+  pivot.add(mesh);
+  armsGroup.add(pivot);
+  return { pivot, mesh, len };
+}
+const leftArm = makeArm(-0.42, -0.32, -0.25, 0.56, 0.15);
+const rightArm = makeArm(0.42, -0.32, -0.25, 0.56, 0.15);
+const thirdArm = makeArm(0, -0.43, -0.26, 0.34, 0.13);
+
+const handAnchor = new THREE.Group();
+camera.add(handAnchor);
+
+// Mobs (Upgraded Cows, Foxes, Villagers, Sheep, Pigs, Layered Slimes)
+const mobs = [];
+const MOB_CFG = {
+  cow:      { holdY: -0.68, holdZ: -1.48 },
+  sheep:    { holdY: -0.76, holdZ: -1.44 },
+  pig:      { holdY: -0.82, holdZ: -1.38 },
+  fox:      { holdY: -0.80, holdZ: -1.30 },
+  villager: { holdY: -0.85, holdZ: -1.42 },
+  slime:    { holdY: -0.64, holdZ: -1.08 }
+};
+
+function createMob(type, x, z) {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+  const headPivot = new THREE.Group();
+  root.add(headPivot);
+  const legs = [];
+  let slimeOuter = null, slimeCore = null, origColor = 0xffffff;
+
+  if (type === 'cow') {
+    const hide = new THREE.MeshStandardMaterial({ map: makeTex(0x4a3222, 24) });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4 });
+    const horn = new THREE.MeshStandardMaterial({ color: 0xd8cfc0 });
+    const udder = new THREE.MeshStandardMaterial({ color: 0xf2a6b8 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.66, 1.14), hide); body.position.y = 0.62;
+    const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.28, 0.36), white); s1.position.set(0, 0.72, 0.18);
+    const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.24, 0.32), white); s2.position.set(0, 0.56, -0.26);
+    const ud = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.34), udder); ud.position.set(0, 0.27, -0.24);
+    bodyGroup.add(body, s1, s2, ud);
+    [[-0.24,0.38],[0.24,0.38],[-0.24,-0.38],[0.24,-0.38]].forEach(([lx,lz]) => {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.42, 0.19), hide); l.position.set(lx, 0.21, lz); bodyGroup.add(l); legs.push(l);
+    });
+    headPivot.position.set(0, 0.84, 0.60);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.44), hide); head.position.set(0, 0, 0.16);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.14), white); snout.position.set(0, -0.1, 0.39);
+    const hL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.08), horn); hL.position.set(-0.22, 0.28, 0.14);
+    const hR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.08), horn); hR.position.set(0.22, 0.28, 0.14);
+    headPivot.add(head, snout, hL, hR);
+  } else if (type === 'fox') {
+    const orange = new THREE.MeshStandardMaterial({ map: makeTex(0xe06824, 22) });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf7f7f7 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x222222 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.42, 0.84), orange); body.position.y = 0.42;
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.56), orange); tail.position.set(0, 0.42, -0.62);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.27, 0.18), white); tip.position.set(0, 0.42, -0.86);
+    bodyGroup.add(body, tail, tip);
+    [[-0.15,0.28],[0.15,0.28],[-0.15,-0.28],[0.15,-0.28]].forEach(([lx,lz]) => {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.28, 0.13), dark); l.position.set(lx, 0.14, lz); bodyGroup.add(l); legs.push(l);
+    });
+    headPivot.position.set(0, 0.54, 0.44);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.38), orange); head.position.set(0, 0, 0.14);
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.22), white); snout.position.set(0, -0.08, 0.36);
+    const eL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.06), dark); eL.position.set(-0.14, 0.22, 0.1);
+    const eR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.06), dark); eR.position.set(0.14, 0.22, 0.1);
+    headPivot.add(head, snout, eL, eR);
+  } else if (type === 'villager') {
+    const robeColors = [0x6e472b, 0x3b6e3b, 0x6e3b6e, 0x3b5878];
+    const robe = new THREE.MeshStandardMaterial({ map: makeTex(robeColors[Math.floor(Math.random()*robeColors.length)], 20) });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd69c74 });
+    const brow = new THREE.MeshStandardMaterial({ color: 0x3b2618 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.92, 0.40), robe); body.position.y = 0.86;
+    const arms = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.26), robe); arms.position.set(0, 0.96, 0.16);
+    bodyGroup.add(body, arms);
+    [[-0.14,0],[0.14,0]].forEach(([lx,lz]) => {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.24), robe); l.position.set(lx, 0.21, lz); bodyGroup.add(l); legs.push(l);
+    });
+    headPivot.position.set(0, 1.34, 0);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.46), skin); head.position.set(0, 0.26, 0);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.16), skin); nose.position.set(0, 0.16, 0.28);
+    const ub = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.04), brow); ub.position.set(0, 0.32, 0.24);
+    headPivot.add(head, nose, ub);
+  } else if (type === 'slime') {
+    origColor = 0x4be34b;
+    slimeOuter = new THREE.MeshStandardMaterial({ color: origColor, transparent: true, opacity: 0.58, roughness: 0.15 });
+    slimeCore = new THREE.MeshStandardMaterial({ color: 0x269e26, roughness: 0.35 });
+    const outer = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.78, 0.78), slimeOuter); outer.position.y = 0.39;
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), slimeCore); core.position.y = 0.39;
+    bodyGroup.add(outer, core);
+    headPivot.position.set(0, 0.46, 0.36);
+  } else {
+    const isSheep = type === 'sheep';
+    const mat = new THREE.MeshStandardMaterial({ map: makeTex(isSheep ? 0xf2f2f2 : 0xf29cb0, 20) });
+    const faceMat = new THREE.MeshStandardMaterial({ color: isSheep ? 0xd8b49c : 0xf29cb0 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.62, 1.02), mat); body.position.y = 0.58;
+    bodyGroup.add(body);
+    [[-0.21,0.34],[0.21,0.34],[-0.21,-0.34],[0.21,-0.34]].forEach(([lx,lz]) => {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.18), faceMat); l.position.set(lx, 0.18, lz); bodyGroup.add(l); legs.push(l);
+    });
+    headPivot.position.set(0, 0.74, 0.54);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.44), faceMat); head.position.set(0, 0, 0.16);
+    headPivot.add(head);
+  }
+
+  // Eyes for all mobs
+  const eyeZ = type === 'villager' ? 0.24 : (type === 'slime' ? 0.03 : 0.39);
+  const eyeY = type === 'villager' ? 0.26 : 0.06;
+  const eMat = new THREE.MeshBasicMaterial({ color: type === 'villager' ? 0x1d8a34 : 0x111111 });
+  const eL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), eMat); eL.position.set(-0.13, eyeY, eyeZ);
+  const eR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), eMat); eR.position.set(0.13, eyeY, eyeZ);
+  headPivot.add(eL, eR);
+
+  root.position.set(x, terrainH(x, z) + 0.5, z);
+  scene.add(root);
+
+  const mob = {
+    type, root, bodyGroup, headPivot, legs, slimeOuter, slimeCore, origColor,
+    ragdollTimer: 0, wanderAngle: Math.random() * Math.PI * 2, wanderTimer: 2,
+    velY: 0, hopTimer: 1, squish: 0, frozen: false
+  };
+  root.traverse(c => { if (c.isMesh) c.userData.mob = mob; });
+  mobs.push(mob);
+  return mob;
+}
+
+createMob('cow', -3, 3); createMob('cow', 9, -2);
+createMob('fox', -4, -3); createMob('fox', 5, 3);
+createMob('villager', -2, -2); createMob('villager', 3, 2); createMob('villager', 0, 5);
+createMob('sheep', -8, 2); createMob('pig', 7, -9);
+createMob('slime', -3, 8); createMob('slime', 4, -8);
+
+// PeerJS Multiplayer with STUN Servers & Reliable Handshake
+let peer = null;
+const connections = new Map();
+const remotePlayers = new Map();
+
+function updateCoopCount() {
+  coopBtn.textContent = `Co-op (${1 + connections.size})`;
+}
+
+function sendNet(payload) {
+  connections.forEach((conn) => {
+    if (conn.open) conn.send(payload);
+  });
+}
+
+function createRemoteAvatar(peerId) {
+  if (remotePlayers.has(peerId)) return remotePlayers.get(peerId);
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.0, 0.35), new THREE.MeshStandardMaterial({ color: 0x2d8cf0 }));
+  body.position.y = 0.9;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), new THREE.MeshStandardMaterial({ color: 0xd99b72 }));
+  head.position.y = 1.65;
+  group.add(body, head);
+  scene.add(group);
+  const entry = { group, targetPos: new THREE.Vector3(0, 2, 10), targetYaw: 0 };
+  remotePlayers.set(peerId, entry);
+  return entry;
+}
+
+function setupConnection(conn) {
+  let joinTimeout = setTimeout(() => {
+    if (!conn.open) {
+      coopStatus.textContent = 'Connection timed out. Check Room ID & try again.';
+      joinBtn.disabled = false;
+      joinBtn.textContent = 'Join';
+    }
+  }, 10000);
+
+  conn.on('open', () => {
+    clearTimeout(joinTimeout);
+    connections.set(conn.peer, conn);
+    createRemoteAvatar(conn.peer);
+    updateCoopCount();
+    coopStatus.textContent = `Connected to ${conn.peer}!`;
+    joinBtn.disabled = false;
+    joinBtn.textContent = 'Join';
+    conn.send({ t: 'hello', x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, yaw });
+  });
+
+  conn.on('data', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello' || msg.t === 'pos') {
+      const av = createRemoteAvatar(conn.peer);
+      av.targetPos.set(msg.x, msg.y - 1.6, msg.z);
+      av.targetYaw = msg.yaw;
+    } else if (msg.t === 'addB') {
+      addBlock(msg.x, msg.y, msg.z, msg.b, false);
+    } else if (msg.t === 'remB') {
+      removeBlock(msg.x, msg.y, msg.z, false);
+    }
+  });
+
+  const onDrop = () => {
+    clearTimeout(joinTimeout);
+    connections.delete(conn.peer);
+    const av = remotePlayers.get(conn.peer);
+    if (av) { scene.remove(av.group); remotePlayers.delete(conn.peer); }
+    updateCoopCount();
+    coopStatus.textContent = 'Player disconnected.';
+  };
+  conn.on('close', onDrop);
+  conn.on('error', (err) => {
+    clearTimeout(joinTimeout);
+    coopStatus.textContent = 'Connection error: ' + (err?.type || 'failed');
+    joinBtn.disabled = false;
+    joinBtn.textContent = 'Join';
+  });
+}
+
+function initPeer() {
+  if (typeof Peer === 'undefined') {
+    coopStatus.textContent = 'PeerJS offline.';
+    return;
+  }
+  const shortId = 'vil-' + Math.random().toString(36).substring(2, 7);
+  peer = new Peer(shortId, {
+    debug: 1,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ]
+    }
+  });
+
+  peer.on('open', (id) => {
+    myPeerIdInput.value = id;
+    coopStatus.textContent = 'Ready! Share your Room ID or join a friend.';
+  });
+
+  peer.on('connection', (conn) => {
+    setupConnection(conn);
+  });
+
+  peer.on('error', (err) => {
+    coopStatus.textContent = 'Network note: ' + (err?.type || 'retrying');
+    joinBtn.disabled = false;
+    joinBtn.textContent = 'Join';
+  });
+}
+initPeer();
+
+joinBtn.addEventListener('click', () => {
+  const targetId = joinPeerIdInput.value.trim();
+  if (!targetId || !peer || targetId === peer.id) return;
+  if (connections.has(targetId)) {
+    coopStatus.textContent = 'Already connected to that room!';
+    return;
+  }
+  joinBtn.disabled = true;
+  joinBtn.textContent = 'Joining...';
+  coopStatus.textContent = 'Connecting to ' + targetId + '...';
+  const conn = peer.connect(targetId, { reliable: true });
+  setupConnection(conn);
+});
+
+// Controls & Petting
+let yaw = 0, pitch = 0, playerVelY = 0, isGrounded = false;
+const moveInput = { x: 0, z: 0 };
+const joyZone = document.getElementById('joystickZone');
+const joyKnob = document.getElementById('joystickKnob');
+let joyId = null;
+
+joyZone.addEventListener('touchstart', e => { e.preventDefault(); joyId = e.changedTouches[0].identifier; updateJoy(e.changedTouches[0]); });
+joyZone.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joyId) updateJoy(t); });
+joyZone.addEventListener('touchend', () => { joyId = null; moveInput.x = 0; moveInput.z = 0; joyKnob.style.transform = 'translate(0,0)'; });
+function updateJoy(t) {
+  const r = joyZone.getBoundingClientRect(), maxR = r.width * 0.35;
+  let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy);
+  if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+  joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  moveInput.x = dx / maxR; moveInput.z = dy / maxR;
+}
+
+let lookId = null, lx = 0, ly = 0;
+canvas.addEventListener('touchstart', e => { if (lookId === null) { lookId = e.changedTouches[0].identifier; lx = e.changedTouches[0].clientX; ly = e.changedTouches[0].clientY; } });
+canvas.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) if (t.identifier === lookId) {
+    yaw -= (t.clientX - lx) * 0.0055;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch - (t.clientY - ly) * 0.0055));
+    lx = t.clientX; ly = t.clientY;
+  }
+});
+canvas.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; });
+document.getElementById('jumpBtn').addEventListener('pointerdown', e => { e.stopPropagation(); if (isGrounded) { playerVelY = 6.5; isGrounded = false; } });
+
+const raycaster = new THREE.Raycaster();
+raycaster.far = 5.0;
+let aimedMob = null, aimedBlock = null;
+let heldMob = null, isPetting = false, petAnimTime = 0, mobPetTimer = 0;
+const petBtn = document.getElementById('petBtn');
+const statusHud = document.getElementById('statusHud');
+
+function releaseHeldMob(asRagdoll = true) {
+  if (!heldMob) return;
+  const wp = new THREE.Vector3();
+  heldMob.root.getWorldPosition(wp);
+  handAnchor.remove(heldMob.root);
+  scene.add(heldMob.root);
+  const gx = Math.max(-RADIUS + 1, Math.min(RADIUS - 1, Math.round(wp.x)));
+  const gz = Math.max(-RADIUS + 1, Math.min(RADIUS - 1, Math.round(wp.z)));
+  heldMob.root.position.set(gx, terrainH(gx, gz) + 0.5, gz);
+  heldMob.root.rotation.set(0, yaw + Math.PI, 0);
+  heldMob.frozen = false;
+  if (heldMob.slimeOuter) heldMob.slimeOuter.color.setHex(heldMob.origColor);
+  if (asRagdoll) heldMob.ragdollTimer = 3.0;
+  heldMob = null; isPetting = false; mobPetTimer = 0;
+  petBtn.classList.remove('active');
+}
+
+petBtn.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (!heldMob && aimedMob && aimedMob.ragdollTimer <= 0) {
+    heldMob = aimedMob;
+    heldMob.frozen = true;
+    const cfg = MOB_CFG[heldMob.type];
+    scene.remove(heldMob.root);
+    handAnchor.add(heldMob.root);
+    heldMob.root.position.set(0, cfg.holdY, cfg.holdZ);
+    heldMob.root.rotation.set(0, Math.PI, 0);
+    isPetting = true; mobPetTimer = 0;
+    petBtn.classList.add('active');
+  } else if (heldMob) {
+    isPetting = !isPetting;
+    petBtn.classList.toggle('active', isPetting);
+  }
+});
+
+document.getElementById('breakBtn').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (aimedBlock && aimedBlock.object.userData.y >= 0) removeBlock(aimedBlock.object.userData.x, aimedBlock.object.userData.y, aimedBlock.object.userData.z, true);
+});
+document.getElementById('placeBtn').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (aimedBlock) {
+    const { x, y, z } = aimedBlock.object.userData, n = aimedBlock.face.normal;
+    addBlock(Math.round(x + n.x), Math.round(y + n.y), Math.round(z + n.z), 'brick', true);
+  }
+});
+document.getElementById('interactBtn').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (!aimedBlock) return;
+  const d = aimedBlock.object.userData;
+  if (d.type === 'door') {
+    d.open = !d.open;
+    aimedBlock.object.rotation.y = d.open ? Math.PI * 0.48 : 0;
+    aimedBlock.object.position.x = d.x + (d.open ? 0.36 : 0);
+    aimedBlock.object.position.z = d.z + (d.open ? 0.36 : 0);
+  } else if (d.type === 'glass') { d.open = !d.open; aimedBlock.object.visible = !d.open; }
+});
+
+function aimArmAtWorld(armObj, worldTarget) {
+  const pw = new THREE.Vector3();
+  armObj.pivot.getWorldPosition(pw);
+  const dirW = worldTarget.clone().sub(pw).normalize();
+  const invQ = armsGroup.getWorldQuaternion(new THREE.Quaternion()).invert();
+  armObj.pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dirW.applyQuaternion(invQ));
+}
+
+const clock = new THREE.Clock();
+let worldTime = 0.28, netSyncTimer = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  worldTime = (worldTime + dt * 0.008) % 1;
+  const dayF = Math.max(0.1, Math.min(1, (Math.sin(worldTime * Math.PI * 2) + 0.25) * 1.1));
+  sunLight.intensity = dayF * 1.3;
+  hemiLight.intensity = 0.25 + dayF * 0.5;
+  scene.background.setHex(0x0c1428).lerp(new THREE.Color(0x87ceeb), dayF);
+  scene.fog.color.copy(scene.background);
+  document.getElementById('timeHud').textContent = `${String(Math.floor(worldTime * 24)).padStart(2, '0')}:00`;
+
+  const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const rgt = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  playerRig.position.addScaledVector(fwd, -moveInput.z * 5.4 * dt);
+  playerRig.position.addScaledVector(rgt, moveInput.x * 5.4 * dt);
+  playerRig.position.x = Math.max(-RADIUS + 1, Math.min(RADIUS - 1, playerRig.position.x));
+  playerRig.position.z = Math.max(-RADIUS + 1, Math.min(RADIUS - 1, playerRig.position.z));
+
+  const gy = terrainH(Math.round(playerRig.position.x), Math.round(playerRig.position.z)) + 2.1;
+  playerVelY -= 18 * dt;
+  playerRig.position.y += playerVelY * dt;
+  if (playerRig.position.y <= gy) { playerRig.position.y = gy; playerVelY = 0; isGrounded = true; }
+
+  // Network Position Sync
+  netSyncTimer += dt;
+  if (netSyncTimer >= 0.08 && connections.size > 0) {
+    netSyncTimer = 0;
+    sendNet({ t: 'pos', x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, yaw });
+  }
+  remotePlayers.forEach(av => {
+    av.group.position.lerp(av.targetPos, Math.min(1, dt * 12));
+    av.group.rotation.y = av.targetYaw + Math.PI;
+  });
+
+  // Raycast
+  mobs.forEach(m => { if (m !== heldMob) m.frozen = false; });
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const mMeshes = [];
+  mobs.forEach(m => { if (m !== heldMob) m.root.traverse(c => { if (c.isMesh) mMeshes.push(c); }); });
+  const mHits = raycaster.intersectObjects(mMeshes, false);
+  aimedMob = mHits.length > 0 ? mHits[0].object.userData.mob : null;
+  if (aimedMob) aimedMob.frozen = true;
+
+  const bHits = raycaster.intersectObjects(blockMeshes, false);
+  aimedBlock = bHits.length > 0 ? bHits[0] : null;
+
+  // Arms & Petting
+  let rockPitch = 0, rockZ = 0;
+  const focusMob = heldMob || aimedMob;
+  if (focusMob) {
+    const hw = new THREE.Vector3();
+    focusMob.headPivot.getWorldPosition(hw);
+    aimArmAtWorld(thirdArm, hw);
+    const sideOff = new THREE.Vector3(0.32, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    aimArmAtWorld(leftArm, hw.clone().sub(sideOff));
+    aimArmAtWorld(rightArm, hw.clone().add(sideOff));
+
+    const pw = new THREE.Vector3();
+    thirdArm.pivot.getWorldPosition(pw);
+    const fullReach = Math.max(1.2, pw.distanceTo(hw) / thirdArm.len);
+
+    if (isPetting) {
+      petAnimTime += dt * 18;
+      mobPetTimer += dt;
+      const cycle = (1 - Math.cos(petAnimTime)) * 0.5;
+      thirdArm.mesh.scale.z = 1.0 + cycle * (fullReach - 1.0);
+      const wave = Math.sin(petAnimTime);
+      rockPitch = wave * 0.05; rockZ = -wave * 0.07;
+
+      if (heldMob && heldMob.slimeOuter) heldMob.slimeOuter.color.setHex(cycle > 0.6 ? 0xff2222 : heldMob.origColor);
+      if (mobPetTimer >= 5.0) releaseHeldMob(true);
+    } else {
+      petAnimTime = 0; thirdArm.mesh.scale.z = 1.0;
+    }
+  } else {
+    leftArm.pivot.rotation.set(0.25, -0.15, 0);
+    rightArm.pivot.rotation.set(0.25, 0.15, 0);
+    thirdArm.pivot.rotation.set(0.14, 0, 0);
+    thirdArm.mesh.scale.z = 1.0;
+  }
+
+  playerRig.rotation.y = yaw;
+  camera.rotation.x = pitch + rockPitch;
+  camera.position.z = rockZ;
+
+  const thirdWorld = new THREE.Vector3();
+  thirdArm.pivot.getWorldPosition(thirdWorld);
+  if (heldMob) {
+    heldMob.headPivot.lookAt(thirdWorld);
+    statusHud.textContent = `Petting ${heldMob.type}: ${Math.max(0, 5 - mobPetTimer).toFixed(1)}s`;
+  } else if (aimedMob) {
+    statusHud.textContent = `Aimed at ${aimedMob.type} — Tap "pet"`;
+  } else {
+    statusHud.textContent = 'Explore Village';
+  }
+
+  // Update Mobs
+  mobs.forEach(m => {
+    if (m === heldMob) return;
+    if (m.ragdollTimer > 0) {
+      m.ragdollTimer -= dt;
+      m.bodyGroup.rotation.z = Math.PI * 0.48;
+      m.headPivot.rotation.set(0.4, 0.3, 0.5);
+      if (m.ragdollTimer <= 0) m.bodyGroup.rotation.z = 0;
+      return;
+    }
+    if (m.frozen) { m.headPivot.lookAt(thirdWorld); return; }
+    m.headPivot.rotation.set(0, 0, 0);
+
+    m.wanderTimer -= dt;
+    if (m.wanderTimer <= 0) { m.wanderAngle += (Math.random() - 0.5) * 2.2; m.wanderTimer = 1.5 + Math.random() * 2; }
+    const spd = m.type === 'fox' ? 1.5 : 0.9;
+    m.root.position.x = Math.max(-RADIUS + 1.5, Math.min(RADIUS - 1.5, m.root.position.x + Math.sin(m.wanderAngle) * spd * dt));
+    m.root.position.z = Math.max(-RADIUS + 1.5, Math.min(RADIUS - 1.5, m.root.position.z + Math.cos(m.wanderAngle) * spd * dt));
+    m.root.rotation.y = m.wanderAngle;
+
+    m.legs.forEach((l, i) => { l.rotation.x = Math.sin(clock.elapsedTime * 7 + i * Math.PI) * 0.45; });
+    const fy = terrainH(Math.round(m.root.position.x), Math.round(m.root.position.z)) + 0.5;
+    if (m.type === 'slime') {
+      m.hopTimer -= dt;
+      if (m.hopTimer <= 0 && m.root.position.y <= fy + 0.02) { m.velY = 4.5; m.hopTimer = 1.2 + Math.random(); }
+      m.velY -= 15 * dt;
+      m.root.position.y += m.velY * dt;
+      if (m.root.position.y <= fy) { if (m.velY < -1.5) m.squish = 1; m.root.position.y = fy; m.velY = 0; }
+      if (m.squish > 0) { m.squish = Math.max(0, m.squish - dt * 4); const s = Math.sin(m.squish * Math.PI) * 0.35; m.bodyGroup.scale.set(1 + s, 1 - s, 1 + s); }
+      else m.bodyGroup.scale.set(1, 1, 1);
+    } else {
+      m.root.position.y = fy;
+    }
+  });
+
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
